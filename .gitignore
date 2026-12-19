@@ -1,0 +1,12 @@
+/target
+/dist
+**/*.rs.bk
+*.tmp
+*.log
+.DS_Store
+Thumbs.db
+__pycache__/
+*.pyc
+scratch/
+credentials.json
+auth_tokens.json

@@ -1,0 +1,160 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-release:
+    name: Build (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+          - os: macos-latest
+            target: aarch64-apple-darwin
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux audio and GUI dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libgl1-mesa-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build release binary
+        run: cargo build --release --target ${{ matrix.target }}
+
+      # --- WINDOWS: Direct Portable .exe + Proper Inno Setup Installer .exe ---
+      - name: Package Windows Portable EXE and Setup Installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item "target/${{ matrix.target }}/release/spotirust.exe" "dist/SpotiRust.exe"
+          Copy-Item "target/${{ matrix.target }}/release/spotirust.exe" "dist/SpotiRust-windows-x86_64.exe"
+
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          & $iscc "packaging\windows\spotirust.iss"
+          Get-ChildItem dist
+
+      # --- MACOS: Native SpotiRust.app Bundle + Drag-to-Applications .dmg ---
+      - name: Package macOS .app and .dmg
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p dist dmg_root/SpotiRust.app/Contents/MacOS dmg_root/SpotiRust.app/Contents/Resources
+          cp target/${{ matrix.target }}/release/spotirust dmg_root/SpotiRust.app/Contents/MacOS/SpotiRust
+          chmod +x dmg_root/SpotiRust.app/Contents/MacOS/SpotiRust
+
+          # Convert logo.png into native macOS AppIcon.icns
+          mkdir -p AppIcon.iconset
+          for sz in 16 32 128 256 512; do
+            sips -z $sz $sz assets/logo.png --out AppIcon.iconset/icon_${sz}x${sz}.png >/dev/null
+            sz2=$((sz * 2))
+            sips -z $sz2 $sz2 assets/logo.png --out AppIcon.iconset/icon_${sz}x${sz}@2x.png >/dev/null
+          done
+          iconutil -c icns AppIcon.iconset -o dmg_root/SpotiRust.app/Contents/Resources/AppIcon.icns
+
+          cat > dmg_root/SpotiRust.app/Contents/Info.plist << 'EOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key><string>SpotiRust</string>
+            <key>CFBundleDisplayName</key><string>SpotiRust</string>
+            <key>CFBundleIdentifier</key><string>com.kimobest.spotirust</string>
+            <key>CFBundleVersion</key><string>0.1.0</string>
+            <key>CFBundleShortVersionString</key><string>0.1.0</string>
+            <key>CFBundleExecutable</key><string>SpotiRust</string>
+            <key>CFBundleIconFile</key><string>AppIcon</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>NSHighResolutionCapable</key><true/>
+          </dict>
+          </plist>
+          EOF
+
+          ln -s /Applications dmg_root/Applications
+          hdiutil create -volname "SpotiRust" -srcfolder dmg_root -ov -format UDZO dist/SpotiRust-macos-arm64.dmg
+
+      # --- LINUX: Proper .deb Installer (with App Icon & Desktop Entry) + Portable .tar.gz ---
+      - name: Package Linux .deb and .tar.gz
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p dist pkg_tar
+          cp target/${{ matrix.target }}/release/spotirust pkg_tar/spotirust
+          cp README.md LICENSE pkg_tar/
+          tar -czf dist/spotirust-linux-x86_64.tar.gz -C pkg_tar .
+
+          mkdir -p deb_root/DEBIAN deb_root/usr/bin deb_root/usr/share/applications deb_root/usr/share/icons/hicolor/512x512/apps
+          cp target/${{ matrix.target }}/release/spotirust deb_root/usr/bin/spotirust
+          chmod 755 deb_root/usr/bin/spotirust
+          cp assets/logo.png deb_root/usr/share/icons/hicolor/512x512/apps/spotirust.png
+
+          cat > deb_root/DEBIAN/control << 'EOF'
+          Package: spotirust
+          Version: 0.1.0
+          Section: sound
+          Priority: optional
+          Architecture: amd64
+          Maintainer: Kareem Alaa <151074747+Kimobest@users.noreply.github.com>
+          Depends: libasound2t64 | libasound2, libgl1
+          Description: Ultra-Lightweight Native Spotify Desktop Client in Rust
+           Native Spotify desktop player powered by librespot, Tokio, and egui.
+           Streams at 320 kbps with ~25-40 MB RAM and zero Electron overhead.
+          EOF
+
+          cat > deb_root/usr/share/applications/spotirust.desktop << 'EOF'
+          [Desktop Entry]
+          Name=SpotiRust
+          Comment=Ultra-Lightweight Native Spotify Desktop Client
+          Exec=/usr/bin/spotirust
+          Icon=spotirust
+          Terminal=false
+          Type=Application
+          Categories=AudioVideo;Audio;Music;Player;
+          EOF
+
+          dpkg-deb --build deb_root dist/spotirust_0.1.0_amd64.deb
+
+      - name: Upload Release Assets
+        uses: softprops/action-gh-release@v2
+        with:
+          name: SpotiRust ${{ github.ref_name }}
+          files: |
+            dist/SpotiRust-*-Setup.exe
+            dist/SpotiRust-windows-x86_64.exe
+            dist/SpotiRust-macos-arm64.dmg
+            dist/spotirust_*_amd64.deb
+            dist/spotirust-linux-x86_64.tar.gz
+
+  checksums:
+    name: Generate SHA256SUMS.txt
+    needs: build-release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download release binaries and compute SHA-256 checksums
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p checksums && cd checksums
+          gh release download "${{ github.ref_name }}" --repo "${{ github.repository }}" --pattern "*.exe" --pattern "*.dmg" --pattern "*.deb" --pattern "*.tar.gz"
+          sha256sum * | sort -k2 > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          gh release upload "${{ github.ref_name }}" SHA256SUMS.txt --repo "${{ github.repository }}" --clobber

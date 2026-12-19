@@ -1,0 +1,53 @@
+[package]
+name = "spotirust"
+version = "0.1.0"
+edition = "2021"
+authors = ["Kareem Alaa <151074747+Kimobest@users.noreply.github.com>"]
+description = "Ultra-lightweight native Spotify Desktop client in pure Rust (~20-40 MB RAM, instant startup) powered by librespot, Tokio, and egui."
+license = "MIT"
+repository = "https://github.com/Kimobest/spotirust"
+keywords = ["spotify", "librespot", "music-player", "egui", "audio"]
+categories = ["multimedia::audio", "gui"]
+readme = "README.md"
+
+[lib]
+name = "spotirust"
+path = "src/lib.rs"
+
+[[bin]]
+name = "spotirust"
+path = "src/main.rs"
+
+[dependencies]
+base64 = "0.22"
+directories = "5.0"
+eframe = { version = "0.31", default-features = false, features = ["glow", "default_fonts", "x11", "wayland"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+librespot-core = { version = "0.8", default-features = false, features = ["rustls-tls-webpki-roots"] }
+librespot-metadata = { version = "0.8", default-features = false, features = ["rustls-tls-webpki-roots"] }
+librespot-playback = { version = "0.8", default-features = false, features = ["rodio-backend", "rustls-tls-webpki-roots"] }
+open = "5.3"
+rand = "0.8"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots", "json"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+thiserror = "2.0"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net"] }
+url = "2.5"
+
+[dev-dependencies]
+tempfile = "3.13"
+
+[build-dependencies]
+# Pin vergen 9.0.x so librespot-core 0.8's vergen-gitcl 1.0.8 resolves a single vergen-lib 0.1.x
+vergen = "=9.0.6"
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
